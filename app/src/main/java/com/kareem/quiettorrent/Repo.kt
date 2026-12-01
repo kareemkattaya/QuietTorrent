@@ -87,7 +87,7 @@ object Repo {
         if (items.value.any { it.hash == hash }) return false
         val name = Regex("[?&]dn=([^&]+)").find(m)?.groupValues?.get(1)
             ?.let { Uri.decode(it.replace('+', ' ')) } ?: hash.take(10)
-        add(TorrentItem(UUID.randomUUID().toString(), name, m, true, savePath, hash))
+        add(TorrentItem(UUID.randomUUID().toString(), name, m + PUBLIC_TRACKERS, true, savePath, hash))
         return true
     }
 
@@ -106,6 +106,13 @@ object Repo {
     }
 
     // ---------- helpers ----------
+
+    // extra public trackers appended to magnets to find peers faster
+    private const val PUBLIC_TRACKERS =
+        "&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce" +
+        "&tr=udp%3A%2F%2Fopen.stealth.si%3A80%2Fannounce" +
+        "&tr=udp%3A%2F%2Ftracker.torrent.eu.org%3A451%2Fannounce" +
+        "&tr=udp%3A%2F%2Fexodus.desync.com%3A6969%2Fannounce"
 
     private fun magnetHash(m: String): String? {
         val x = Regex("xt=urn:btih:([A-Za-z0-9]+)").find(m)?.groupValues?.get(1) ?: return null

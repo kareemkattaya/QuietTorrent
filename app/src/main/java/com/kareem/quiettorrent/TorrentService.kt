@@ -58,10 +58,7 @@ class TorrentService : Service() {
         val pm = getSystemService(PowerManager::class.java)
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "quiettorrent:dl").apply { acquire() }
         try {
-            val sp = SettingsPack().apply {
-                connectionsLimit(60)             // light on CPU / battery
-                uploadRateLimit(150 * 1024)      // 150 KB/s upload cap, adjust to taste
-            }
+            val sp = SettingsPack() // library defaults (known to work); tune later
             val s = SessionManager(false)
             session = s
             s.start(SessionParams(sp))
@@ -112,6 +109,8 @@ class TorrentService : Service() {
                                 handle.unsetFlags(TorrentFlags.AUTO_MANAGED)
                                 handle.resume()
                                 run.fixed = true
+                                handle.forceReannounce()
+                                handle.forceDHTAnnounce()
                             }
                             val st = handle.status()
                             val err = st.errorCode()
@@ -131,7 +130,9 @@ class TorrentService : Service() {
                                     "DOWNLOADING_METADATA" -> "جلب بيانات التورنت من الشبكة…"
                                     "CHECKING_FILES", "CHECKING_RESUME_DATA" -> "فحص الملفات…"
                                     "ALLOCATING" -> "تجهيز الملفات…"
-                                    else -> if (st.numPeers() == 0) "بحث عن مصادر…" else ""
+                                    else -> if (st.numPeers() == 0)
+                                        "بحث عن مصادر… [${st.state().name} flags=0x${Integer.toHexString(st.flags().to_int())} dht=${s.dhtNodes()} session=${if (s.isPaused) "paused" else "on"}]"
+                                    else ""
                                 }
                                 Repo.update(item.id) {
                                     it.copy(
@@ -187,7 +188,8 @@ class TorrentService : Service() {
     private fun onUnmetered(): Boolean {
         val cm = getSystemService(ConnectivityManager::class.java)
         val c = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
-        return c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || c.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+        // not metered = Wi-Fi / ethernet, also when a VPN runs on top of them
+        return c.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
     }
 
     private fun createChannel() {
