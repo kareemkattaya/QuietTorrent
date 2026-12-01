@@ -10,7 +10,7 @@ import org.json.JSONObject
 import java.io.File
 import java.util.UUID
 
-enum class State { QUEUED, DOWNLOADING, DONE, ERROR }
+enum class State { QUEUED, DOWNLOADING, PAUSED, DONE, ERROR }
 
 data class TorrentItem(
     val id: String,
@@ -22,6 +22,9 @@ data class TorrentItem(
     val state: State = State.QUEUED,
     val progress: Float = 0f,
     val size: Long = 0L,
+    val speed: Long = 0L,    // bytes/sec, live only
+    val peers: Int = 0,      // live only
+    val info: String = "",   // live status / error text
 )
 
 /** Shared state between the UI and the service (same process). */
@@ -29,6 +32,7 @@ object Repo {
     val items = MutableStateFlow<List<TorrentItem>>(emptyList())
     val sequential = MutableStateFlow(true)
     val wifiOnly = MutableStateFlow(false)
+    val dhtNodes = MutableStateFlow(0L)
 
     private var file: File? = null
     private var prefs: SharedPreferences? = null
@@ -54,6 +58,14 @@ object Repo {
             if (it.id == id) { val n = f(it); if (n.state != it.state) changed = true; n } else it
         }
         if (changed) save() // progress ticks are not persisted -> less disk work
+    }
+
+    fun pause(id: String) = update(id) {
+        if (it.state == State.QUEUED || it.state == State.DOWNLOADING) it.copy(state = State.PAUSED, speed = 0, peers = 0, info = "") else it
+    }
+
+    fun resume(id: String) = update(id) {
+        if (it.state == State.PAUSED || it.state == State.ERROR) it.copy(state = State.QUEUED, info = "") else it
     }
 
     @Synchronized

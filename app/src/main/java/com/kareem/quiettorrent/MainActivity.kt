@@ -63,6 +63,7 @@ fun App(incoming: MutableState<String?>) {
     val items by Repo.items.collectAsStateWithLifecycle()
     val seq by Repo.sequential.collectAsStateWithLifecycle()
     val wifi by Repo.wifiOnly.collectAsStateWithLifecycle()
+    val dht by Repo.dhtNodes.collectAsStateWithLifecycle()
 
     var showAdd by remember { mutableStateOf(false) }
     var magnetText by remember { mutableStateOf("") }
@@ -122,6 +123,7 @@ fun App(incoming: MutableState<String?>) {
                     ctx.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${ctx.packageName}")))
                 else toast("الاستثناء مفعّل بالفعل")
             }) { Text("استثناء من توفير البطارية") }
+            Text("DHT: $dht nodes", style = MaterialTheme.typography.bodySmall)
             HorizontalDivider()
             LazyColumn(Modifier.fillMaxSize()) {
                 items(items, key = { it.id }) { t ->
@@ -130,16 +132,30 @@ fun App(incoming: MutableState<String?>) {
                         Spacer(Modifier.height(6.dp))
                         LinearProgressIndicator(progress = { t.progress }, modifier = Modifier.fillMaxWidth())
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            val pct = (t.progress * 100).toInt()
+                            val sizeTxt = if (t.size > 0) " • ${Formatter.formatShortFileSize(ctx, t.size)}" else ""
                             val status = when (t.state) {
                                 State.QUEUED -> "في الانتظار"
-                                State.DOWNLOADING -> "${(t.progress * 100).toInt()}%" +
-                                        if (t.size > 0) " • ${Formatter.formatShortFileSize(ctx, t.size)}" else ""
-                                State.DONE -> "تم ✓"
+                                State.DOWNLOADING ->
+                                    "⬇ ${Formatter.formatShortFileSize(ctx, t.speed)}/s • $pct% • ${t.peers} peers$sizeTxt"
+                                State.PAUSED -> "متوقف • $pct%$sizeTxt"
+                                State.DONE -> "تم ✓$sizeTxt"
                                 State.ERROR -> "خطأ"
                             }
                             Text(status, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                            when (t.state) {
+                                State.QUEUED, State.DOWNLOADING ->
+                                    TextButton(onClick = { Repo.pause(t.id) }) { Text("إيقاف") }
+                                State.PAUSED, State.ERROR ->
+                                    TextButton(onClick = {
+                                        Repo.resume(t.id)
+                                        ContextCompat.startForegroundService(ctx, Intent(ctx, TorrentService::class.java))
+                                    }) { Text("تشغيل") }
+                                State.DONE -> {}
+                            }
                             TextButton(onClick = { Repo.remove(t.id) }) { Text("حذف") }
                         }
+                        if (t.info.isNotEmpty()) Text(t.info, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                     }
                 }
             }
