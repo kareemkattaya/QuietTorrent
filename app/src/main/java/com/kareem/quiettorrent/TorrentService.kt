@@ -17,6 +17,8 @@ import org.libtorrent4j.SessionManager
 import org.libtorrent4j.SessionParams
 import org.libtorrent4j.SettingsPack
 import org.libtorrent4j.Sha1Hash
+import org.libtorrent4j.Vectors
+import org.libtorrent4j.swig.sha1_hash
 import org.libtorrent4j.TorrentInfo
 import org.libtorrent4j.swig.torrent_flags_t
 import kotlinx.coroutines.*
@@ -74,7 +76,7 @@ class TorrentService : Service() {
 
             // drop torrents the user deleted
             inSession.keys.filter { id -> items.none { it.id == id } }.forEach { id ->
-                s.find(Sha1Hash(inSession.remove(id)!!))?.let { s.remove(it) }
+                s.find(hashOf(inSession.remove(id)!!))?.let { s.remove(it) }
             }
 
             // decide what may start
@@ -88,7 +90,7 @@ class TorrentService : Service() {
             // start / poll everything that is in DOWNLOADING
             Repo.items.value.filter { it.state == State.DOWNLOADING }.forEach { item ->
                 try {
-                    val handle = s.find(Sha1Hash(item.hash))
+                    val handle = s.find(hashOf(item.hash))
                     if (handle == null || !handle.isValid) {
                         if (item.id !in inSession) { startTorrent(s, item); inSession[item.id] = item.hash }
                     } else {
@@ -126,6 +128,11 @@ class TorrentService : Service() {
         val dir = File(item.savePath).apply { mkdirs() }
         if (item.isMagnet) s.download(item.source, dir, torrent_flags_t())
         else s.download(TorrentInfo(File(item.source)), dir)
+    }
+
+    private fun hashOf(hex: String): Sha1Hash {
+        val b = ByteArray(hex.length shr 1) { hex.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
+        return Sha1Hash(sha1_hash(Vectors.bytes2byte_vector(b)))
     }
 
     private fun onUnmetered(): Boolean {
