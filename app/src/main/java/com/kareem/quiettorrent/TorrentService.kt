@@ -18,6 +18,7 @@ import org.libtorrent4j.SessionManager
 import org.libtorrent4j.SessionParams
 import org.libtorrent4j.SettingsPack
 import org.libtorrent4j.Sha1Hash
+import org.libtorrent4j.TorrentFlags
 import org.libtorrent4j.TorrentInfo
 import org.libtorrent4j.Vectors
 import org.libtorrent4j.swig.sha1_hash
@@ -33,7 +34,7 @@ import java.io.File
  */
 class TorrentService : Service() {
 
-    private class Run(val hash: String, val at: Long)
+    private class Run(val hash: String, val at: Long, var fixed: Boolean = false)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var loop: Job? = null
@@ -60,8 +61,6 @@ class TorrentService : Service() {
             val sp = SettingsPack().apply {
                 connectionsLimit(60)             // light on CPU / battery
                 uploadRateLimit(150 * 1024)      // 150 KB/s upload cap, adjust to taste
-                activeDownloads(-1)              // our own queue decides what runs
-                activeLimit(-1)
             }
             val s = SessionManager(false)
             session = s
@@ -106,6 +105,14 @@ class TorrentService : Service() {
                                 running[item.id] = Run(item.hash, System.currentTimeMillis())
                             }
                         } else {
+                            // libtorrent adds torrents paused + auto-managed; we run our own queue,
+                            // so take them out of auto-management and start them explicitly
+                            val run = running[item.id]
+                            if (run != null && !run.fixed) {
+                                handle.unsetFlags(TorrentFlags.AUTO_MANAGED)
+                                handle.resume()
+                                run.fixed = true
+                            }
                             val st = handle.status()
                             val err = st.errorCode()
                             if (err.isError) {
