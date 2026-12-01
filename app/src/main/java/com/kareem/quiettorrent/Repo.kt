@@ -3,7 +3,7 @@ package com.kareem.quiettorrent
 import android.content.Context
 import android.content.SharedPreferences
 import android.net.Uri
-import com.frostwire.jlibtorrent.TorrentInfo
+import org.libtorrent4j.TorrentInfo
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
