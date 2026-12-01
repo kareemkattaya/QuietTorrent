@@ -3,12 +3,17 @@ package com.kareem.quiettorrent
 import android.content.Context
 import android.content.SharedPreferences
 import android.net.Uri
-import org.libtorrent4j.TorrentInfo
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import org.json.JSONArray
 import org.json.JSONObject
+import org.libtorrent4j.TorrentInfo
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.ConcurrentLinkedQueue
 
 enum class State { QUEUED, DOWNLOADING, PAUSED, DONE, ERROR }
 
@@ -24,15 +29,34 @@ data class TorrentItem(
     val size: Long = 0L,
     val speed: Long = 0L,    // bytes/sec, live only
     val peers: Int = 0,      // live only
-    val info: String = "",   // live status / error text
+    val info: String = "",   // live status / tracker / error text
 )
 
 /** Shared state between the UI and the service (same process). */
 object Repo {
     val items = MutableStateFlow<List<TorrentItem>>(emptyList())
-    val sequential = MutableStateFlow(true)
+
+    // ---- settings ----
+    val lang = MutableStateFlow("ar")          // "ar" | "en"
+    val theme = MutableStateFlow(0)            // 0 system, 1 light, 2 dark
+    val maxActive = MutableStateFlow(1)        // 1 = one after another
     val wifiOnly = MutableStateFlow(false)
+    val askFolder = MutableStateFlow(true)     // ask for save location every time
+    val lastFolder = MutableStateFlow("")
+    val dlLimitKb = MutableStateFlow(0)        // 0 = unlimited
+    val ulLimitKb = MutableStateFlow(0)
+    val onboarded = MutableStateFlow(false)
+
+    // ---- live info ----
     val dhtNodes = MutableStateFlow(0L)
+    val diag = MutableStateFlow("")
+    val log = MutableStateFlow<List<String>>(emptyList())
+
+    /** UI -> service commands: ("reannounce" | "recheck") to item id */
+    val commands = MutableSharedFlow<Pair<String, String>>(extraBufferCapacity = 16)
+
+    /** files to delete once the service has removed the torrent from the session */
+    val pendingDeletes = ConcurrentLinkedQueue<File>()
 
     private var file: File? = null
     private var prefs: SharedPreferences? = null
@@ -42,14 +66,42 @@ object Repo {
         if (file != null) return
         val app = ctx.applicationContext
         file = File(app.filesDir, "queue.json")
-        prefs = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
-        sequential.value = prefs!!.getBoolean("seq", true)
-        wifiOnly.value = prefs!!.getBoolean("wifi", false)
+        val p = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
+        prefs = p
+        lang.value = p.getString("lang", "ar") ?: "ar"
+        theme.value = p.getInt("theme", 0)
+        maxActive.value = p.getInt("max", if (p.getBoolean("seq", true)) 1 else 3)
+        wifiOnly.value = p.getBoolean("wifi", false)
+        askFolder.value = p.getBoolean("ask", true)
+        lastFolder.value = p.getString("last", "") ?: ""
+        dlLimitKb.value = p.getInt("dl", 0)
+        ulLimitKb.value = p.getInt("ul", 0)
+        onboarded.value = p.getBoolean("onboarded", false)
         items.value = load()
     }
 
-    fun setSequential(v: Boolean) { sequential.value = v; prefs?.edit()?.putBoolean("seq", v)?.apply() }
+    fun setLang(v: String) { lang.value = v; prefs?.edit()?.putString("lang", v)?.apply() }
+    fun setTheme(v: Int) { theme.value = v; prefs?.edit()?.putInt("theme", v)?.apply() }
+    fun setMaxActive(v: Int) { maxActive.value = v; prefs?.edit()?.putInt("max", v)?.apply() }
     fun setWifiOnly(v: Boolean) { wifiOnly.value = v; prefs?.edit()?.putBoolean("wifi", v)?.apply() }
+    fun setAskFolder(v: Boolean) { askFolder.value = v; prefs?.edit()?.putBoolean("ask", v)?.apply() }
+    fun setLastFolder(v: String) { lastFolder.value = v; prefs?.edit()?.putString("last", v)?.apply() }
+    fun setDlLimit(v: Int) { dlLimitKb.value = v; prefs?.edit()?.putInt("dl", v)?.apply() }
+    fun setUlLimit(v: Int) { ulLimitKb.value = v; prefs?.edit()?.putInt("ul", v)?.apply() }
+    fun setOnboarded(v: Boolean) { onboarded.value = v; prefs?.edit()?.putBoolean("onboarded", v)?.apply() }
+
+    // ---------- log ----------
+
+    private val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.US)
+
+    @Synchronized
+    fun addLog(line: String) {
+        log.value = (log.value + "${timeFmt.format(Date())}  $line").takeLast(300)
+    }
+
+    fun clearLog() { log.value = emptyList() }
+
+    // ---------- state changes ----------
 
     @Synchronized
     fun update(id: String, f: (TorrentItem) -> TorrentItem) {
@@ -68,11 +120,46 @@ object Repo {
         if (it.state == State.PAUSED || it.state == State.ERROR) it.copy(state = State.QUEUED, info = "") else it
     }
 
+    fun reannounce(id: String) { commands.tryEmit("reannounce" to id) }
+    fun recheck(id: String) { commands.tryEmit("recheck" to id) }
+
+    /** delta -1 = up, +1 = down */
     @Synchronized
-    fun remove(id: String) {
-        items.value.firstOrNull { it.id == id }?.takeIf { !it.isMagnet }?.let { File(it.source).delete() }
+    fun move(id: String, delta: Int) {
+        val l = items.value.toMutableList()
+        val i = l.indexOfFirst { it.id == id }
+        if (i < 0) return
+        val j = (i + delta).coerceIn(0, l.lastIndex)
+        val x = l.removeAt(i)
+        l.add(j, x)
+        items.value = l
+        save()
+    }
+
+    @Synchronized
+    fun moveToTop(id: String) {
+        val l = items.value.toMutableList()
+        val i = l.indexOfFirst { it.id == id }
+        if (i < 0) return
+        l.add(0, l.removeAt(i))
+        items.value = l
+        save()
+    }
+
+    @Synchronized
+    fun remove(id: String, deleteFiles: Boolean) {
+        val item = items.value.firstOrNull { it.id == id } ?: return
+        if (!item.isMagnet) File(item.source).delete()
         items.value = items.value.filterNot { it.id == id }
         save()
+        if (deleteFiles) {
+            val n = item.name
+            // never build a path from an empty / traversal name: it could point at the whole folder
+            if (n.isNotBlank() && n != "." && n != ".." && !n.contains('/') && item.savePath.length > 8) {
+                val f = File(item.savePath, n)
+                if (item.state == State.DOWNLOADING) pendingDeletes.add(f) else f.deleteRecursively()
+            }
+        }
     }
 
     @Synchronized
