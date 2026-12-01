@@ -37,7 +37,7 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.6")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
 
-    val jlt = "1.2.19.0"
+    val jlt = "2.0.13.6"
     implementation("com.frostwire:jlibtorrent:$jlt")
     implementation("com.frostwire:jlibtorrent-android-arm64:$jlt")
     implementation("com.frostwire:jlibtorrent-android-arm:$jlt")
