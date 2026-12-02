@@ -30,6 +30,7 @@ data class TorrentItem(
     val speed: Long = 0L,    // bytes/sec, live only
     val peers: Int = 0,      // live only
     val info: String = "",   // live status / tracker / error text
+    val trackers: List<String> = emptyList(), // extra tracker URLs added by the user (persisted)
 )
 
 /** Shared state between the UI and the service (same process). */
@@ -147,6 +148,23 @@ object Repo {
     }
 
     @Synchronized
+    fun addTracker(id: String, url: String): Boolean {
+        val u = url.trim()
+        if (!(u.startsWith("http://") || u.startsWith("https://") || u.startsWith("udp://"))) return false
+        items.value = items.value.map { if (it.id == id && u !in it.trackers) it.copy(trackers = it.trackers + u) else it }
+        save()
+        return true
+    }
+
+    @Synchronized
+    fun setTrackers(id: String, urls: List<String>) {
+        items.value = items.value.map { if (it.id == id) it.copy(trackers = urls) else it }
+        save()
+    }
+
+    fun applyTrackers(id: String) { commands.tryEmit("addtracker" to id) }
+
+    @Synchronized
     fun remove(id: String, deleteFiles: Boolean) {
         val item = items.value.firstOrNull { it.id == id } ?: return
         if (!item.isMagnet) File(item.source).delete()
@@ -187,7 +205,9 @@ object Repo {
             val ti = TorrentInfo(f)
             val hash = ti.infoHash().toHex()
             if (items.value.any { it.hash == hash }) { f.delete(); return false }
-            add(TorrentItem(id, ti.name(), f.absolutePath, false, savePath, hash, size = ti.totalSize()))
+            // read the tracker URLs ourselves: they are re-added explicitly when the torrent starts
+            val urls = Bencode.trackers(f.readBytes())
+            add(TorrentItem(id, ti.name(), f.absolutePath, false, savePath, hash, size = ti.totalSize(), trackers = urls))
             true
         } catch (e: Exception) { f.delete(); false }
     }
@@ -223,7 +243,8 @@ object Repo {
         items.value.forEach {
             arr.put(JSONObject().put("id", it.id).put("name", it.name).put("source", it.source)
                 .put("magnet", it.isMagnet).put("path", it.savePath).put("hash", it.hash)
-                .put("state", it.state.name).put("size", it.size).put("progress", it.progress.toDouble()))
+                .put("state", it.state.name).put("size", it.size).put("progress", it.progress.toDouble())
+                .put("trackers", JSONArray(it.trackers)))
         }
         file?.writeText(arr.toString())
     }
@@ -234,7 +255,8 @@ object Repo {
             val o = arr.getJSONObject(it)
             TorrentItem(o.getString("id"), o.getString("name"), o.getString("source"), o.getBoolean("magnet"),
                 o.getString("path"), o.getString("hash"), State.valueOf(o.getString("state")),
-                o.optDouble("progress", 0.0).toFloat(), o.optLong("size", 0))
+                o.optDouble("progress", 0.0).toFloat(), o.optLong("size", 0),
+                trackers = o.optJSONArray("trackers")?.let { a -> (0 until a.length()).map { i -> a.getString(i) } } ?: emptyList())
         }
     } catch (e: Exception) { emptyList() }
 }

@@ -77,6 +77,8 @@ fun ListScreen(incoming: MutableState<String?>, onSettings: () -> Unit) {
     var pendingFile by remember { mutableStateOf<Uri?>(null) }
     var selectedId by remember { mutableStateOf<String?>(null) }
     var confirmDeleteId by remember { mutableStateOf<String?>(null) }
+    var trackerForId by remember { mutableStateOf<String?>(null) }
+    var trackerText by remember { mutableStateOf("") }
 
     fun toast(s: String) = Toast.makeText(ctx, s, Toast.LENGTH_LONG).show()
     fun startEngine() = ContextCompat.startForegroundService(ctx, Intent(ctx, TorrentService::class.java))
@@ -239,10 +241,42 @@ fun ListScreen(incoming: MutableState<String?>, onSettings: () -> Unit) {
                         ActionRow(t("Move up", "تحريك لأعلى")) { Repo.move(sel.id, -1) }
                         ActionRow(t("Move down", "تحريك لأسفل")) { Repo.move(sel.id, 1) }
                     }
+                    ActionRow(t("Add tracker URL…", "إضافة رابط tracker…")) { trackerForId = sel.id; selectedId = null }
                     ActionRow(t("Remove…", "حذف…")) { confirmDeleteId = sel.id; selectedId = null }
                 }
             },
             confirmButton = { TextButton(onClick = { selectedId = null }) { Text(t("Close", "إغلاق")) } }
+        )
+    }
+
+    // ---------- add tracker ----------
+    if (trackerForId != null) {
+        val clip = LocalClipboardManager.current
+        AlertDialog(
+            onDismissRequest = { trackerForId = null; trackerText = "" },
+            title = { Text(t("Add tracker URL", "إضافة رابط tracker")) },
+            text = {
+                Column {
+                    Text(
+                        t("Paste the announce URL (for private trackers it contains your passkey).",
+                            "الصق رابط الـ announce (في التراكرات الخاصة يحتوي على الـ passkey الخاص بك)."),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(trackerText, { trackerText = it }, label = { Text("http(s):// or udp://") }, minLines = 2)
+                    TextButton(onClick = { clip.getText()?.text?.let { trackerText = it } }) { Text(t("Paste", "لصق")) }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val id = trackerForId
+                    if (id != null) {
+                        if (Repo.addTracker(id, trackerText)) Repo.applyTrackers(id)
+                        else toast(t("Invalid URL", "رابط غير صالح"))
+                    }
+                    trackerForId = null; trackerText = ""
+                }) { Text(t("Add", "إضافة")) }
+            },
+            dismissButton = { TextButton(onClick = { trackerForId = null; trackerText = "" }) { Text(t("Cancel", "إلغاء")) } }
         )
     }
 

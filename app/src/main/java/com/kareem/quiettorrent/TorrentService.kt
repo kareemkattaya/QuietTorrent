@@ -15,6 +15,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import kotlinx.coroutines.*
 import org.libtorrent4j.AlertListener
+import org.libtorrent4j.AnnounceEntry
 import org.libtorrent4j.SessionManager
 import org.libtorrent4j.SessionParams
 import org.libtorrent4j.SettingsPack
@@ -61,8 +62,7 @@ class TorrentService : Service() {
             AlertType.TRACKER_WARNING.swig(), AlertType.TRACKER_ERROR.swig(), AlertType.DHT_BOOTSTRAP.swig(),
             AlertType.LISTEN_SUCCEEDED.swig(), AlertType.LISTEN_FAILED.swig(), AlertType.PEER_CONNECT.swig(),
             AlertType.PEER_ERROR.swig(), AlertType.UDP_ERROR.swig(), AlertType.STORAGE_MOVED_FAILED.swig(),
-            AlertType.SESSION_ERROR.swig(), AlertType.DHT_REPLY.swig(),
-AlertType.DHT_GET_PEERS_REPLY.swig(),
+            AlertType.SESSION_ERROR.swig()
         )
 
         override fun alert(alert: Alert<*>) {
@@ -207,8 +207,17 @@ AlertType.DHT_GET_PEERS_REPLY.swig(),
         if (run != null && !run.fixed) {
             run.fixed = true
             val ti = handle.torrentFile()
+            // tracker URLs: the ones saved with the torrent, or re-read from the saved .torrent file
+            var extra = item.trackers
+            if (!item.isMagnet && extra.isEmpty()) {
+                extra = try { Bencode.trackers(File(item.source).readBytes()) } catch (e: Exception) { emptyList() }
+                if (extra.isNotEmpty()) Repo.setTrackers(item.id, extra)
+            }
+            val before = handle.trackers().size
+            extra.forEach { handle.addTracker(AnnounceEntry(it)) }
             Repo.addLog(
-                "torrent ready: ${item.name} | trackers=${handle.trackers().size} private=${ti?.isPrivate} " +
+                "torrent ready: ${item.name} | trackers from libtorrent=$before, added from file=${extra.size}, " +
+                        "now=${handle.trackers().size} private=${ti?.isPrivate} " +
                         "state=${st.state().name} flags=0x${Integer.toHexString(st.flags().to_int())}"
             )
             handle.forceReannounce()
@@ -232,7 +241,7 @@ AlertType.DHT_GET_PEERS_REPLY.swig(),
                 "CHECKING_FILES", "CHECKING_RESUME_DATA" -> if (ar) "فحص الملفات…" else "Checking files…"
                 "ALLOCATING" -> if (ar) "تجهيز الملفات…" else "Allocating files…"
                 else -> if (st.numPeers() == 0)
-                    (if (ar) "بحث عن مصادر…" else "Looking for peers…") + trackerSummary(handle)
+                    (if (ar) "بحث عن مصادر…" else "Looking for peers…") + trackerSummary(handle, ar)
                 else ""
             }
             Repo.update(item.id) {
@@ -245,7 +254,16 @@ AlertType.DHT_GET_PEERS_REPLY.swig(),
     }
 
     /** one line per tracker: host + ok / failed (with the tracker's message) */
-    private fun trackerSummary(h: TorrentHandle): String = try {
+    private fun trackerSummary(h: TorrentHandle, ar: Boolean): String = try {
+        if (h.trackers().isEmpty()) {
+            val priv = h.torrentFile()?.isPrivate == true
+            "\n" + when {
+                priv && ar -> "⚠ تورنت خاص وبدون tracker: لن يجد مصادر. أعد تحميل ملف .torrent من الموقع وأنت مسجّل دخول، أو اضغط على التورنت ← «إضافة رابط tracker»."
+                priv -> "⚠ Private torrent with no tracker: it cannot find peers. Re-download the .torrent from the site while logged in, or tap the torrent → “Add tracker URL”."
+                ar -> "بدون trackers (يعتمد على DHT فقط)"
+                else -> "No trackers (DHT only)"
+            }
+        } else {
         val lines = h.trackers().take(4).map { t ->
             val ep = t.endpoints().firstOrNull()?.infohashV1()
             val state = when {
@@ -257,6 +275,7 @@ AlertType.DHT_GET_PEERS_REPLY.swig(),
             "${t.url().substringAfter("://").take(38)}  $state"
         }
         if (lines.isEmpty()) "" else "\n" + lines.joinToString("\n")
+        }
     } catch (e: Exception) { "" }
 
     private fun handleCommand(s: SessionManager, cmd: String, id: String) {
@@ -265,6 +284,11 @@ AlertType.DHT_GET_PEERS_REPLY.swig(),
         when (cmd) {
             "reannounce" -> { h.forceReannounce(); h.forceDHTAnnounce(); Repo.addLog("reannounce: ${item.name}") }
             "recheck" -> { h.forceRecheck(); Repo.addLog("recheck: ${item.name}") }
+            "addtracker" -> {
+                item.trackers.forEach { h.addTracker(AnnounceEntry(it)) }
+                h.forceReannounce()
+                Repo.addLog("trackers added (${item.trackers.size}): ${item.name}")
+            }
         }
     }
 
