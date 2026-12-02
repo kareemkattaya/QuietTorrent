@@ -58,7 +58,8 @@ class TorrentService : Service() {
             AlertType.TRACKER_WARNING.swig(), AlertType.TRACKER_ERROR.swig(), AlertType.DHT_BOOTSTRAP.swig(),
             AlertType.LISTEN_SUCCEEDED.swig(), AlertType.LISTEN_FAILED.swig(), AlertType.PEER_CONNECT.swig(),
             AlertType.PEER_ERROR.swig(), AlertType.UDP_ERROR.swig(), AlertType.STORAGE_MOVED_FAILED.swig(),
-            AlertType.SESSION_ERROR.swig()
+            AlertType.SESSION_ERROR.swig(), AlertType.DHT_REPLY.swig(),
+AlertType.DHT_GET_PEERS_REPLY.swig(),
         )
 
         override fun alert(alert: Alert<*>) {
