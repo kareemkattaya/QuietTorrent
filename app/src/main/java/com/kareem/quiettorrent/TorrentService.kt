@@ -25,8 +25,11 @@ import org.libtorrent4j.TorrentInfo
 import org.libtorrent4j.Vectors
 import org.libtorrent4j.alerts.Alert
 import org.libtorrent4j.alerts.AlertType
+import org.libtorrent4j.swig.add_torrent_params
+import org.libtorrent4j.swig.error_code
+import org.libtorrent4j.swig.libtorrent
+import org.libtorrent4j.swig.settings_pack
 import org.libtorrent4j.swig.sha1_hash
-import org.libtorrent4j.swig.torrent_flags_t
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -94,7 +97,16 @@ AlertType.DHT_GET_PEERS_REPLY.swig(),
             val s = SessionManager(false)
             session = s
             s.addListener(alertListener)
-            s.start(SessionParams(SettingsPack())) // library defaults
+            val sp = SettingsPack()
+            sp.setBoolean(settings_pack.bool_types.enable_ip_notifier.swigValue(), false)
+            sp.setBoolean(settings_pack.bool_types.announce_to_all_trackers.swigValue(), true)
+            sp.setBoolean(settings_pack.bool_types.announce_to_all_tiers.swigValue(), true)
+            sp.setBoolean(settings_pack.bool_types.validate_https_trackers.swigValue(), false)
+            sp.setInteger(settings_pack.int_types.alert_queue_size.swigValue(), 5000)
+            sp.activeDownloads(20)
+            sp.activeSeeds(20)
+            sp.activeLimit(100)
+            s.start(SessionParams(sp))
             Repo.addLog("session started")
 
             cmdJob = scope.launch { Repo.commands.collect { (cmd, id) -> handleCommand(s, cmd, id) } }
@@ -190,17 +202,18 @@ AlertType.DHT_GET_PEERS_REPLY.swig(),
             }
             return
         }
-        // libtorrent adds torrents paused + auto-managed; we run our own queue,
-        // so take them out of auto-management and start them explicitly
+        val st = handle.status()
         val run = running[item.id]
         if (run != null && !run.fixed) {
-            handle.unsetFlags(TorrentFlags.AUTO_MANAGED)
-            handle.resume()
             run.fixed = true
+            val ti = handle.torrentFile()
+            Repo.addLog(
+                "torrent ready: ${item.name} | trackers=${handle.trackers().size} private=${ti?.isPrivate} " +
+                        "state=${st.state().name} flags=0x${Integer.toHexString(st.flags().to_int())}"
+            )
             handle.forceReannounce()
             handle.forceDHTAnnounce()
         }
-        val st = handle.status()
         val err = st.errorCode()
         if (err.isError) {
             running.remove(item.id)
@@ -257,8 +270,22 @@ AlertType.DHT_GET_PEERS_REPLY.swig(),
 
     private fun startTorrent(s: SessionManager, item: TorrentItem) {
         val dir = File(item.savePath).apply { mkdirs() }
-        if (item.isMagnet) s.download(item.source, dir, torrent_flags_t())
-        else s.download(TorrentInfo(File(item.source)), dir)
+        val p: add_torrent_params
+        if (item.isMagnet) {
+            val ec = error_code()
+            p = libtorrent.parse_magnet_uri(item.source, ec)
+            if (p.getName().isEmpty()) p.setName(item.hash)
+            if (ec.value() != 0) throw IllegalArgumentException("bad magnet: ${ec.message()}")
+        } else {
+            p = add_torrent_params()
+            p.set_ti(TorrentInfo(File(item.source)).swig())
+        }
+        p.setSave_path(dir.absolutePath)
+        var flags = p.getFlags()
+        flags = flags.and_(TorrentFlags.PAUSED.inv())
+        flags = flags.and_(TorrentFlags.AUTO_MANAGED.inv())
+        p.setFlags(flags)
+        s.swig().async_add_torrent(p)
         Repo.addLog("added: ${item.name}")
     }
 
