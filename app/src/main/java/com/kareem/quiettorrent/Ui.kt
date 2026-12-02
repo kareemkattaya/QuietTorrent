@@ -1,6 +1,8 @@
 package com.kareem.quiettorrent
 
 import android.app.Activity
+import android.app.ActivityManager
+import android.app.ApplicationExitInfo
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -34,6 +36,10 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /** Tiny in-app translation: t("English", "عربي") */
 class Tr(val ar: Boolean) {
@@ -132,3 +138,30 @@ fun fmtLimit(kb: Int, t: Tr): String = when {
     kb >= 1000 -> "${kb / 1000} MB/s"
     else -> "$kb KB/s"
 }
+
+// ---------------- crash / exit diagnostics ----------------
+
+fun lastCrash(ctx: Context): String = try {
+    File(ctx.filesDir, "crash.txt").takeIf { it.exists() }?.readText() ?: ""
+} catch (e: Exception) { "" }
+
+/** Why the app process ended recently (crash, killed by the system, ...). */
+fun exitHistory(ctx: Context): List<String> = try {
+    val am = ctx.getSystemService(ActivityManager::class.java)
+    val fmt = SimpleDateFormat("MM-dd HH:mm:ss", Locale.US)
+    am.getHistoricalProcessExitReasons(ctx.packageName, 0, 6).map { i ->
+        val reason = when (i.reason) {
+            ApplicationExitInfo.REASON_CRASH -> "CRASH (Java)"
+            ApplicationExitInfo.REASON_CRASH_NATIVE -> "CRASH_NATIVE"
+            ApplicationExitInfo.REASON_ANR -> "ANR (not responding)"
+            ApplicationExitInfo.REASON_LOW_MEMORY -> "LOW_MEMORY"
+            ApplicationExitInfo.REASON_SIGNALED -> "SIGNALED"
+            ApplicationExitInfo.REASON_EXIT_SELF -> "EXIT_SELF"
+            ApplicationExitInfo.REASON_USER_REQUESTED -> "USER_REQUESTED"
+            ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "EXCESSIVE_RESOURCE_USAGE"
+            ApplicationExitInfo.REASON_OTHER -> "OTHER"
+            else -> "reason=${i.reason}"
+        }
+        "${fmt.format(Date(i.timestamp))}  $reason  ${i.description ?: ""}"
+    }
+} catch (e: Exception) { emptyList() }

@@ -26,7 +26,9 @@ import org.libtorrent4j.TorrentInfo
 import org.libtorrent4j.Vectors
 import org.libtorrent4j.alerts.Alert
 import org.libtorrent4j.alerts.AlertType
+import org.libtorrent4j.alerts.SaveResumeDataAlert
 import org.libtorrent4j.swig.add_torrent_params
+import org.libtorrent4j.swig.bdecode_node
 import org.libtorrent4j.swig.error_code
 import org.libtorrent4j.swig.libtorrent
 import org.libtorrent4j.swig.settings_pack
@@ -50,6 +52,7 @@ class TorrentService : Service() {
     private var session: SessionManager? = null
     private var wakeLock: PowerManager.WakeLock? = null
 
+    private val lastSave = mutableMapOf<String, Long>()
     private val connects = AtomicInteger()
     private val peerErrors = AtomicInteger()
     @Volatile private var lastPeerError = ""
@@ -62,7 +65,7 @@ class TorrentService : Service() {
             AlertType.TRACKER_WARNING.swig(), AlertType.TRACKER_ERROR.swig(), AlertType.DHT_BOOTSTRAP.swig(),
             AlertType.LISTEN_SUCCEEDED.swig(), AlertType.LISTEN_FAILED.swig(), AlertType.PEER_CONNECT.swig(),
             AlertType.PEER_ERROR.swig(), AlertType.UDP_ERROR.swig(), AlertType.STORAGE_MOVED_FAILED.swig(),
-            AlertType.SESSION_ERROR.swig()
+            AlertType.SESSION_ERROR.swig(), AlertType.SAVE_RESUME_DATA.swig()
         )
 
         override fun alert(alert: Alert<*>) {
@@ -70,6 +73,7 @@ class TorrentService : Service() {
                 when (alert.type()) {
                     AlertType.PEER_CONNECT -> connects.incrementAndGet()
                     AlertType.PEER_ERROR -> { peerErrors.incrementAndGet(); lastPeerError = alert.message() }
+                    AlertType.SAVE_RESUME_DATA -> saveResume(alert as SaveResumeDataAlert)
                     else -> Repo.addLog("${alert.type().name}: ${alert.message()}")
                 }
             } catch (e: Throwable) { /* never let a log line break the alert thread */ }
@@ -106,10 +110,18 @@ class TorrentService : Service() {
             sp.activeDownloads(20)
             sp.activeSeeds(20)
             sp.activeLimit(100)
-            s.start(SessionParams(sp))
+            val params = SessionParams(sp)
+            // POSIX disk I/O avoids the memory-mapped-file crashes seen on Android storage
+            if (Repo.posixDisk.value) params.setPosixDiskIO()
+            s.start(params)
+            Repo.addLog("disk mode: " + if (Repo.posixDisk.value) "POSIX (compatible)" else "memory-mapped")
             Repo.addLog("session started")
 
-            cmdJob = scope.launch { Repo.commands.collect { (cmd, id) -> handleCommand(s, cmd, id) } }
+            cmdJob = scope.launch {
+                Repo.commands.collect { (cmd, id) ->
+                    try { handleCommand(s, cmd, id) } catch (e: Exception) { Repo.addLog("command $cmd failed: ${e.message}") }
+                }
+            }
 
             val running = mutableMapOf<String, Run>() // item id -> what we added to the session
             var appliedLimits = Pair(-1, -1)
@@ -139,7 +151,13 @@ class TorrentService : Service() {
                 }
                 // paused / errored -> drop from session (files are kept)
                 items.filter { (it.state == State.PAUSED || it.state == State.ERROR) && it.id in running }.forEach { item ->
-                    running.remove(item.id)?.let { r -> s.find(hashOf(r.hash))?.let { s.remove(it) } }
+                    val r = running.remove(item.id)
+                    val h = r?.let { s.find(hashOf(it.hash)) }
+                    if (h != null) {
+                        try { h.saveResumeData(TorrentHandle.SAVE_INFO_DICT) } catch (e: Exception) { /* best effort */ }
+                        delay(600) // let the resume data reach disk before the torrent leaves the session
+                        s.remove(h)
+                    }
                 }
 
                 // queue: start as many queued torrents as free slots allow, in list order
@@ -231,6 +249,7 @@ class TorrentService : Service() {
         } else if (st.isFinished) {
             running.remove(item.id)
             s.remove(handle) // keep files, stop seeding -> quiet
+            Repo.resumeFile(item.hash).delete()
             Repo.update(item.id) {
                 it.copy(state = State.DONE, progress = 1f, speed = 0, peers = 0, info = "", name = st.name().ifEmpty { it.name })
             }
@@ -243,6 +262,11 @@ class TorrentService : Service() {
                 else -> if (st.numPeers() == 0)
                     (if (ar) "بحث عن مصادر…" else "Looking for peers…") + trackerSummary(handle, ar)
                 else ""
+            }
+            val nowMs = System.currentTimeMillis()
+            if (nowMs - (lastSave[item.id] ?: 0L) > 30_000) {
+                lastSave[item.id] = nowMs
+                handle.saveResumeData(TorrentHandle.SAVE_INFO_DICT)
             }
             Repo.update(item.id) {
                 it.copy(
@@ -294,8 +318,13 @@ class TorrentService : Service() {
 
     private fun startTorrent(s: SessionManager, item: TorrentItem) {
         val dir = File(item.savePath).apply { mkdirs() }
+        val resumed = readResume(item)
         val p: add_torrent_params
-        if (item.isMagnet) {
+        if (resumed != null) {
+            p = resumed
+            if (!item.isMagnet) p.set_ti(TorrentInfo(File(item.source)).swig())
+            Repo.addLog("resuming from saved state: ${item.name}")
+        } else if (item.isMagnet) {
             val ec = error_code()
             p = libtorrent.parse_magnet_uri(item.source, ec)
             if (p.getName().isEmpty()) p.setName(item.hash)
@@ -311,6 +340,34 @@ class TorrentService : Service() {
         p.setFlags(flags)
         s.swig().async_add_torrent(p)
         Repo.addLog("added: ${item.name}")
+    }
+
+    private fun readResume(item: TorrentItem): add_torrent_params? = try {
+        val f = Repo.resumeFile(item.hash)
+        if (!f.exists()) null else {
+            val buf = Vectors.bytes2byte_vector(f.readBytes())
+            val node = bdecode_node()
+            val ec = error_code()
+            if (bdecode_node.bdecode(buf, node, ec) != 0) null else {
+                ec.clear()
+                val rp = libtorrent.read_resume_data(node, ec)
+                if (ec.value() != 0) null else rp
+            }
+        }
+    } catch (e: Throwable) { null }
+
+    private fun saveResume(a: SaveResumeDataAlert) {
+        try {
+            val hash = a.handle().infoHash().toHex()
+            val data = Vectors.byte_vector2bytes(libtorrent.write_resume_data(a.params().swig()).bencode())
+            val f = Repo.resumeFile(hash)
+            f.parentFile?.mkdirs()
+            val tmp = File(f.path + ".tmp")
+            tmp.writeBytes(data)
+            tmp.renameTo(f)
+        } catch (e: Throwable) {
+            Repo.addLog("resume save failed: ${e.message}")
+        }
     }
 
     private fun hashOf(hex: String): Sha1Hash {

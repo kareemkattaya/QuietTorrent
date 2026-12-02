@@ -35,10 +35,11 @@ dependencies {
     implementation("androidx.compose.material:material-icons-core")
     implementation("androidx.activity:activity-compose:1.9.2")
     implementation("androidx.core:core-ktx:1.13.1")
+    implementation("androidx.core:core-splashscreen:1.0.1")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.6")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
 
-    val jlt = "2.1.0-37"
+    val jlt = "2.1.0-38"
     implementation("org.libtorrent4j:libtorrent4j:$jlt")
     implementation("org.libtorrent4j:libtorrent4j-android-arm64:$jlt")
     implementation("org.libtorrent4j:libtorrent4j-android-arm:$jlt")

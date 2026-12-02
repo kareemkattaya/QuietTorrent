@@ -48,6 +48,7 @@ fun SettingsScreen(onBack: () -> Unit, onLog: () -> Unit) {
     val maxActive by Repo.maxActive.collectAsStateWithLifecycle()
     val wifi by Repo.wifiOnly.collectAsStateWithLifecycle()
     val ask by Repo.askFolder.collectAsStateWithLifecycle()
+    val posix by Repo.posixDisk.collectAsStateWithLifecycle()
     val dl by Repo.dlLimitKb.collectAsStateWithLifecycle()
     val ul by Repo.ulLimitKb.collectAsStateWithLifecycle()
     val storageOk by rememberStorageGranted()
@@ -79,6 +80,11 @@ fun SettingsScreen(onBack: () -> Unit, onLog: () -> Unit) {
             t("Off: use the last folder", "عند الإيقاف: يستخدم آخر مجلد"),
             ask
         ) { Repo.setAskFolder(it) }
+        SwitchRow(
+            t("Compatible disk mode (recommended)", "وضع تخزين متوافق (موصى به)"),
+            t("Safer on Android storage; turn off for memory-mapped files (needs app restart)", "أكثر أماناً على تخزين أندرويد؛ أوقفه لاستخدام الملفات المعيّنة بالذاكرة (يحتاج إعادة تشغيل التطبيق)"),
+            posix
+        ) { Repo.setPosixDisk(it) }
         DropdownRow(t("Download speed limit", "حد سرعة التحميل"), fmtLimit(dl, t), LIMITS.map { fmtLimit(it, t) to it }) { Repo.setDlLimit(it) }
         DropdownRow(t("Upload speed limit", "حد سرعة الرفع"), fmtLimit(ul, t), LIMITS.map { fmtLimit(it, t) to it }) { Repo.setUlLimit(it) }
 

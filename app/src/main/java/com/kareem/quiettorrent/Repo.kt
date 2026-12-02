@@ -47,6 +47,7 @@ object Repo {
     val dlLimitKb = MutableStateFlow(0)        // 0 = unlimited
     val ulLimitKb = MutableStateFlow(0)
     val onboarded = MutableStateFlow(false)
+    val posixDisk = MutableStateFlow(true)     // simple, safe disk back-end (instead of memory-mapped files)
 
     // ---- live info ----
     val dhtNodes = MutableStateFlow(0L)
@@ -78,6 +79,7 @@ object Repo {
         dlLimitKb.value = p.getInt("dl", 0)
         ulLimitKb.value = p.getInt("ul", 0)
         onboarded.value = p.getBoolean("onboarded", false)
+        posixDisk.value = p.getBoolean("posix", true)
         items.value = load()
     }
 
@@ -89,6 +91,7 @@ object Repo {
     fun setLastFolder(v: String) { lastFolder.value = v; prefs?.edit()?.putString("last", v)?.apply() }
     fun setDlLimit(v: Int) { dlLimitKb.value = v; prefs?.edit()?.putInt("dl", v)?.apply() }
     fun setUlLimit(v: Int) { ulLimitKb.value = v; prefs?.edit()?.putInt("ul", v)?.apply() }
+    fun setPosixDisk(v: Boolean) { posixDisk.value = v; prefs?.edit()?.putBoolean("posix", v)?.apply() }
     fun setOnboarded(v: Boolean) { onboarded.value = v; prefs?.edit()?.putBoolean("onboarded", v)?.apply() }
 
     // ---------- log ----------
@@ -157,6 +160,9 @@ object Repo {
     }
 
     @Synchronized
+    fun persist() { save() }
+
+    @Synchronized
     fun setTrackers(id: String, urls: List<String>) {
         items.value = items.value.map { if (it.id == id) it.copy(trackers = urls) else it }
         save()
@@ -164,9 +170,13 @@ object Repo {
 
     fun applyTrackers(id: String) { commands.tryEmit("addtracker" to id) }
 
+    /** libtorrent fast-resume data of a torrent (lets it continue without re-checking every file) */
+    fun resumeFile(hash: String): File = File(file?.parentFile ?: File("."), "resume/$hash.resume")
+
     @Synchronized
     fun remove(id: String, deleteFiles: Boolean) {
         val item = items.value.firstOrNull { it.id == id } ?: return
+        resumeFile(item.hash).delete()
         if (!item.isMagnet) File(item.source).delete()
         items.value = items.value.filterNot { it.id == id }
         save()
