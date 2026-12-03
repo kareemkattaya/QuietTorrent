@@ -171,7 +171,7 @@ object Repo {
     fun applyTrackers(id: String) { commands.tryEmit("addtracker" to id) }
 
     /** libtorrent fast-resume data of a torrent (lets it continue without re-checking every file) */
-    fun resumeFile(hash: String): File = File(file?.parentFile ?: File("."), "resume/$hash.resume")
+    fun resumeFile(hash: String): File = File(file?.parentFile ?: File("."), "resume2/$hash.resume")
 
     @Synchronized
     fun remove(id: String, deleteFiles: Boolean) {

@@ -1,5 +1,6 @@
 package com.kareem.quiettorrent
 
+import android.content.Intent
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 private val LIMITS = listOf(0, 100, 250, 500, 1000, 2000, 5000, 10000)
@@ -82,9 +84,17 @@ fun SettingsScreen(onBack: () -> Unit, onLog: () -> Unit) {
         ) { Repo.setAskFolder(it) }
         SwitchRow(
             t("Compatible disk mode (recommended)", "وضع تخزين متوافق (موصى به)"),
-            t("Safer on Android storage; turn off for memory-mapped files (needs app restart)", "أكثر أماناً على تخزين أندرويد؛ أوقفه لاستخدام الملفات المعيّنة بالذاكرة (يحتاج إعادة تشغيل التطبيق)"),
+            t("Safer on Android storage. Off = memory-mapped files, faster file checks. Changing it restarts the engine.",
+                "أكثر أماناً على تخزين أندرويد. الإيقاف = ملفات معيّنة بالذاكرة وفحص أسرع. تغييره يعيد تشغيل المحرك."),
             posix
-        ) { Repo.setPosixDisk(it) }
+        ) {
+            Repo.setPosixDisk(it)
+            // the disk mode is chosen when the session starts: restart the engine if it is running
+            if (Repo.items.value.any { i -> i.state == State.DOWNLOADING || i.state == State.QUEUED }) {
+                ctx.stopService(Intent(ctx, TorrentService::class.java))
+                ContextCompat.startForegroundService(ctx, Intent(ctx, TorrentService::class.java))
+            }
+        }
         DropdownRow(t("Download speed limit", "حد سرعة التحميل"), fmtLimit(dl, t), LIMITS.map { fmtLimit(it, t) to it }) { Repo.setDlLimit(it) }
         DropdownRow(t("Upload speed limit", "حد سرعة الرفع"), fmtLimit(ul, t), LIMITS.map { fmtLimit(it, t) to it }) { Repo.setUlLimit(it) }
 

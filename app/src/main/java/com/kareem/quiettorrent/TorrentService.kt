@@ -107,6 +107,9 @@ class TorrentService : Service() {
             sp.setBoolean(settings_pack.bool_types.announce_to_all_tiers.swigValue(), true)
             sp.setBoolean(settings_pack.bool_types.validate_https_trackers.swigValue(), false)
             sp.setInteger(settings_pack.int_types.alert_queue_size.swigValue(), 5000)
+            // faster re-checks of big files: more outstanding blocks and several hashing threads
+            sp.setInteger(settings_pack.int_types.checking_mem_usage.swigValue(), 2048)
+            sp.setInteger(settings_pack.int_types.hashing_threads.swigValue(), Runtime.getRuntime().availableProcessors().coerceIn(2, 4))
             sp.activeDownloads(20)
             sp.activeSeeds(20)
             sp.activeLimit(100)
@@ -154,8 +157,11 @@ class TorrentService : Service() {
                     val r = running.remove(item.id)
                     val h = r?.let { s.find(hashOf(it.hash)) }
                     if (h != null) {
-                        try { h.saveResumeData(TorrentHandle.SAVE_INFO_DICT) } catch (e: Exception) { /* best effort */ }
-                        delay(600) // let the resume data reach disk before the torrent leaves the session
+                        val saving = try { h.status().state().name == "DOWNLOADING" } catch (e: Exception) { false }
+                        if (saving) {
+                            try { h.saveResumeData(TorrentHandle.SAVE_INFO_DICT) } catch (e: Exception) { /* best effort */ }
+                            delay(600) // let the resume data reach disk before the torrent leaves the session
+                        }
                         s.remove(h)
                     }
                 }
@@ -257,14 +263,15 @@ class TorrentService : Service() {
             val ar = Repo.lang.value == "ar"
             val info = when (st.state().name) {
                 "DOWNLOADING_METADATA" -> if (ar) "جلب بيانات التورنت من الشبكة…" else "Fetching torrent metadata…"
-                "CHECKING_FILES", "CHECKING_RESUME_DATA" -> if (ar) "فحص الملفات…" else "Checking files…"
+                "CHECKING_FILES", "CHECKING_RESUME_DATA" ->
+                    (if (ar) "فحص الملفات… " else "Checking files… ") + "${(st.progress() * 100).toInt()}%"
                 "ALLOCATING" -> if (ar) "تجهيز الملفات…" else "Allocating files…"
                 else -> if (st.numPeers() == 0)
                     (if (ar) "بحث عن مصادر…" else "Looking for peers…") + trackerSummary(handle, ar)
                 else ""
             }
             val nowMs = System.currentTimeMillis()
-            if (nowMs - (lastSave[item.id] ?: 0L) > 30_000) {
+            if (st.state().name == "DOWNLOADING" && nowMs - (lastSave[item.id] ?: 0L) > 30_000 && handle.needSaveResumeData()) {
                 lastSave[item.id] = nowMs
                 handle.saveResumeData(TorrentHandle.SAVE_INFO_DICT)
             }

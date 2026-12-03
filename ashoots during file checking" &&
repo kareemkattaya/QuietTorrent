@@ -1,0 +1,18 @@
+[1mdiff --git a/app/src/main/java/com/kareem/quiettorrent/TorrentService.kt b/app/src/main/java/com/kareem/quiettorrent/TorrentService.kt[m
+[1mindex a70c7d5..e58b19f 100644[m
+[1m--- a/app/src/main/java/com/kareem/quiettorrent/TorrentService.kt[m
+[1m+++ b/app/src/main/java/com/kareem/quiettorrent/TorrentService.kt[m
+[36m@@ -264,7 +264,12 @@[m [mclass TorrentService : Service() {[m
+                 else ""[m
+             }[m
+             val nowMs = System.currentTimeMillis()[m
+[31m-            if (nowMs - (lastSave[item.id] ?: 0L) > 30_000) {[m
+[32m+[m[32m            // Avoid extra disk work while libtorrent is checking existing files.[m
+[32m+[m[32m            val checkingFiles =[m
+[32m+[m[32m                st.state().name == "CHECKING_FILES" ||[m
+[32m+[m[32m                st.state().name == "CHECKING_RESUME_DATA"[m
+[32m+[m
+[32m+[m[32m            if (!checkingFiles && nowMs - (lastSave[item.id] ?: 0L) > 30_000) {[m
+                 lastSave[item.id] = nowMs[m
+                 handle.saveResumeData(TorrentHandle.SAVE_INFO_DICT)[m
+             }[m
