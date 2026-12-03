@@ -96,7 +96,7 @@ How it fits together:
 | Simultaneous downloads | 1–8. `1` = one after another |
 | Wi-Fi only | Pauses the engine when the connection is metered |
 | Ask where to save each time | Off = reuse the last folder |
-| Compatible disk mode | POSIX disk I/O (safer on Android storage). Off = memory-mapped files (faster file check, may crash on some phones). Changing it restarts the engine. |
+| Compatible disk mode | Off by default = fast memory-mapped I/O with multi-threaded hashing. On = POSIX I/O (safest, much slower file checks). It switches on automatically after a native crash. Changing it restarts the engine. |
 | Download / upload limit | Unlimited, 100 KB/s … 10 MB/s |
 | Permissions | Storage (all files), notifications, battery optimization |
 | Connection log | Diagnostics, see below |

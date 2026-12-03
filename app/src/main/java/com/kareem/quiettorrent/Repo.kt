@@ -47,7 +47,7 @@ object Repo {
     val dlLimitKb = MutableStateFlow(0)        // 0 = unlimited
     val ulLimitKb = MutableStateFlow(0)
     val onboarded = MutableStateFlow(false)
-    val posixDisk = MutableStateFlow(true)     // simple, safe disk back-end (instead of memory-mapped files)
+    val posixDisk = MutableStateFlow(false)    // false = fast memory-mapped I/O; true = slower but safest POSIX I/O
 
     // ---- live info ----
     val dhtNodes = MutableStateFlow(0L)
@@ -79,8 +79,9 @@ object Repo {
         dlLimitKb.value = p.getInt("dl", 0)
         ulLimitKb.value = p.getInt("ul", 0)
         onboarded.value = p.getBoolean("onboarded", false)
-        posixDisk.value = p.getBoolean("posix", true)
+        posixDisk.value = p.getBoolean("posix", false)
         items.value = load()
+        autoSafeMode(app) // a native crash on the previous run switches to the safe disk mode
     }
 
     fun setLang(v: String) { lang.value = v; prefs?.edit()?.putString("lang", v)?.apply() }

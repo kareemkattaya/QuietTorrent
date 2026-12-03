@@ -83,9 +83,9 @@ fun SettingsScreen(onBack: () -> Unit, onLog: () -> Unit) {
             ask
         ) { Repo.setAskFolder(it) }
         SwitchRow(
-            t("Compatible disk mode (recommended)", "وضع تخزين متوافق (موصى به)"),
-            t("Safer on Android storage. Off = memory-mapped files, faster file checks. Changing it restarts the engine.",
-                "أكثر أماناً على تخزين أندرويد. الإيقاف = ملفات معيّنة بالذاكرة وفحص أسرع. تغييره يعيد تشغيل المحرك."),
+            t("Compatible disk mode", "وضع تخزين متوافق"),
+            t("Safest but much slower file checks. Off = fast mode. Turns on by itself after a crash. Changing it restarts the engine.",
+                "الأكثر أماناً لكن فحص الملفات فيه أبطأ بكثير. الإيقاف = الوضع السريع. يتفعّل تلقائياً بعد أي crash. تغييره يعيد تشغيل المحرك."),
             posix
         ) {
             Repo.setPosixDisk(it)

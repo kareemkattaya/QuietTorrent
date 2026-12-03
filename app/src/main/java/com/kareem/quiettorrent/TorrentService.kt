@@ -10,6 +10,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.StatFs
 import android.text.format.Formatter
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -27,6 +28,7 @@ import org.libtorrent4j.Vectors
 import org.libtorrent4j.alerts.Alert
 import org.libtorrent4j.alerts.AlertType
 import org.libtorrent4j.alerts.SaveResumeDataAlert
+import org.libtorrent4j.alerts.TorrentAlert
 import org.libtorrent4j.swig.add_torrent_params
 import org.libtorrent4j.swig.bdecode_node
 import org.libtorrent4j.swig.error_code
@@ -53,6 +55,8 @@ class TorrentService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
 
     private val lastSave = mutableMapOf<String, Long>()
+    private class CheckStart(val at: Long, val progress: Float)
+    private val checkStart = mutableMapOf<String, CheckStart>()
     private val connects = AtomicInteger()
     private val peerErrors = AtomicInteger()
     @Volatile private var lastPeerError = ""
@@ -74,6 +78,11 @@ class TorrentService : Service() {
                     AlertType.PEER_CONNECT -> connects.incrementAndGet()
                     AlertType.PEER_ERROR -> { peerErrors.incrementAndGet(); lastPeerError = alert.message() }
                     AlertType.SAVE_RESUME_DATA -> saveResume(alert as SaveResumeDataAlert)
+                    AlertType.TORRENT_CHECKED -> {
+                        Repo.addLog("TORRENT_CHECKED: ${alert.message()}")
+                        // the (slow) file check is done: save its result now so it never has to be repeated
+                        (alert as? TorrentAlert<*>)?.handle()?.saveResumeData(TorrentHandle.SAVE_INFO_DICT)
+                    }
                     else -> Repo.addLog("${alert.type().name}: ${alert.message()}")
                 }
             } catch (e: Throwable) { /* never let a log line break the alert thread */ }
@@ -263,8 +272,16 @@ class TorrentService : Service() {
             val ar = Repo.lang.value == "ar"
             val info = when (st.state().name) {
                 "DOWNLOADING_METADATA" -> if (ar) "جلب بيانات التورنت من الشبكة…" else "Fetching torrent metadata…"
-                "CHECKING_FILES", "CHECKING_RESUME_DATA" ->
-                    (if (ar) "فحص الملفات… " else "Checking files… ") + "${(st.progress() * 100).toInt()}%"
+                "CHECKING_FILES", "CHECKING_RESUME_DATA" -> {
+                    val now = System.currentTimeMillis()
+                    val c0 = checkStart.getOrPut(item.id) { CheckStart(now, st.progress()) }
+                    val secs = (now - c0.at) / 1000.0
+                    val doneBytes = (st.progress() - c0.progress) * st.totalWanted()
+                    val speed = if (secs >= 4) doneBytes / secs else 0.0
+                    val left = if (speed > 1) ((1f - st.progress()) * st.totalWanted() / speed).toLong() else 0L
+                    (if (ar) "فحص الملفات… " else "Checking files… ") + "${(st.progress() * 100).toInt()}%" +
+                            (if (speed > 1) " • ${Formatter.formatShortFileSize(this, speed.toLong())}/s • ~${fmtEta(left, ar)}" else "")
+                }
                 "ALLOCATING" -> if (ar) "تجهيز الملفات…" else "Allocating files…"
                 else -> if (st.numPeers() == 0)
                     (if (ar) "بحث عن مصادر…" else "Looking for peers…") + trackerSummary(handle, ar)
@@ -325,6 +342,17 @@ class TorrentService : Service() {
 
     private fun startTorrent(s: SessionManager, item: TorrentItem) {
         val dir = File(item.savePath).apply { mkdirs() }
+        // running out of space while writing is a classic cause of native crashes: refuse to start instead
+        val need = (item.size * (1f - item.progress)).toLong()
+        if (item.size > 0 && need > 0) {
+            val free = StatFs(dir.path).availableBytes
+            if (free < need + 100L * 1024 * 1024) {
+                val ar = Repo.lang.value == "ar"
+                val msg = if (ar) "مساحة التخزين غير كافية: المطلوب ${Formatter.formatShortFileSize(this, need)} والمتاح ${Formatter.formatShortFileSize(this, free)}"
+                else "Not enough free storage: need ${Formatter.formatShortFileSize(this, need)}, available ${Formatter.formatShortFileSize(this, free)}"
+                throw IllegalStateException(msg)
+            }
+        }
         val resumed = readResume(item)
         val p: add_torrent_params
         if (resumed != null) {

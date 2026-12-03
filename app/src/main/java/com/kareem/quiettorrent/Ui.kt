@@ -165,3 +165,19 @@ fun exitHistory(ctx: Context): List<String> = try {
         "${fmt.format(Date(i.timestamp))}  $reason  ${i.description ?: ""}"
     }
 } catch (e: Exception) { emptyList() }
+
+/** If the previous process died from a native crash, switch to the safe (POSIX) disk mode once. */
+fun autoSafeMode(ctx: Context) {
+    try {
+        val am = ctx.getSystemService(ActivityManager::class.java)
+        val last = am.getHistoricalProcessExitReasons(ctx.packageName, 0, 1).firstOrNull() ?: return
+        val p = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE)
+        if (last.timestamp > p.getLong("handledExit", 0L) && last.reason == ApplicationExitInfo.REASON_CRASH_NATIVE) {
+            p.edit().putLong("handledExit", last.timestamp).apply()
+            if (!Repo.posixDisk.value) {
+                Repo.setPosixDisk(true)
+                Repo.addLog("Native crash detected on the previous run: switched to compatible disk mode automatically")
+            }
+        }
+    } catch (e: Exception) { /* diagnostics only */ }
+}
